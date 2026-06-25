@@ -1,0 +1,17 @@
+{
+  "name": "StokvelHub",
+  "short_name": "StokvelHub",
+  "description": "Run your stokvel without the stress.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f7f8f7",
+  "theme_color": "#0a8348",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

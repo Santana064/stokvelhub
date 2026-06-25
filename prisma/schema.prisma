@@ -1,0 +1,240 @@
+// StokvelHub database schema
+// Run `npx prisma migrate dev` after editing.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ---------------------------------------------------------------------------
+// Auth.js (NextAuth) models + platform user
+// ---------------------------------------------------------------------------
+
+enum PlatformRole {
+  USER
+  ADMIN
+}
+
+model User {
+  id            String       @id @default(cuid())
+  name          String?
+  email         String       @unique
+  emailVerified DateTime?
+  image         String?
+  phone         String?
+  passwordHash  String?
+  role          PlatformRole @default(USER)
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+
+  accounts        Account[]
+  sessions        Session[]
+  memberships     Membership[]
+  createdStokvels Stokvel[]      @relation("StokvelCreatedBy")
+  notifications   Notification[]
+  auditLogs       AuditLog[]     @relation("AuditActor")
+}
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+}
+
+// ---------------------------------------------------------------------------
+// Stokvel domain
+// ---------------------------------------------------------------------------
+
+enum StokvelType {
+  SAVINGS
+  GROCERY
+  BURIAL
+  INVESTMENT
+  OTHER
+}
+
+enum PayoutType {
+  ROTATIONAL // each member receives in turn
+  POOLED // paid out at end of cycle
+}
+
+enum SubscriptionStatus {
+  FREE
+  ACTIVE
+  PAST_DUE
+  CANCELLED
+}
+
+model Stokvel {
+  id                 String             @id @default(cuid())
+  name               String
+  type               StokvelType        @default(SAVINGS)
+  description        String?
+  contributionAmount Decimal            @db.Decimal(12, 2)
+  payoutType         PayoutType         @default(ROTATIONAL)
+  cycleStart         DateTime           @default(now())
+  joinCode           String             @unique
+  subscriptionStatus SubscriptionStatus @default(FREE)
+  createdById        String
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+
+  createdBy     User           @relation("StokvelCreatedBy", fields: [createdById], references: [id])
+  memberships   Membership[]
+  contributions Contribution[]
+  payouts       Payout[]
+  subscription  Subscription?
+  auditLogs     AuditLog[]
+}
+
+enum MembershipRole {
+  ADMIN
+  MEMBER
+}
+
+enum MembershipStatus {
+  PENDING
+  ACTIVE
+  REMOVED
+}
+
+model Membership {
+  id        String           @id @default(cuid())
+  userId    String
+  stokvelId String
+  role      MembershipRole   @default(MEMBER)
+  status    MembershipStatus @default(PENDING)
+  joinedAt  DateTime         @default(now())
+
+  user             User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  stokvel          Stokvel        @relation(fields: [stokvelId], references: [id], onDelete: Cascade)
+  contributions    Contribution[]
+  payoutsReceived  Payout[]       @relation("PayoutRecipient")
+
+  @@unique([userId, stokvelId])
+}
+
+enum PaymentMethod {
+  CASH
+  ONLINE
+}
+
+enum ContributionStatus {
+  PENDING
+  CONFIRMED
+}
+
+model Contribution {
+  id           String             @id @default(cuid())
+  stokvelId    String
+  membershipId String
+  amount       Decimal            @db.Decimal(12, 2)
+  cycleMonth   String // ISO month e.g. "2026-06"
+  method       PaymentMethod      @default(CASH)
+  status       ContributionStatus @default(PENDING)
+  recordedById String?
+  payfastRef   String?
+  note         String?
+  createdAt    DateTime           @default(now())
+
+  stokvel    Stokvel    @relation(fields: [stokvelId], references: [id], onDelete: Cascade)
+  membership Membership @relation(fields: [membershipId], references: [id], onDelete: Cascade)
+}
+
+enum PayoutStatus {
+  SCHEDULED
+  PAID
+  CANCELLED
+}
+
+model Payout {
+  id                   String       @id @default(cuid())
+  stokvelId            String
+  recipientMembershipId String
+  amount               Decimal      @db.Decimal(12, 2)
+  scheduledFor         DateTime
+  status               PayoutStatus @default(SCHEDULED)
+  recordedById         String?
+  note                 String?
+  createdAt            DateTime     @default(now())
+
+  stokvel   Stokvel    @relation(fields: [stokvelId], references: [id], onDelete: Cascade)
+  recipient Membership @relation("PayoutRecipient", fields: [recipientMembershipId], references: [id], onDelete: Cascade)
+}
+
+model Subscription {
+  id               String             @id @default(cuid())
+  stokvelId        String             @unique
+  plan             String             @default("standard")
+  status           SubscriptionStatus @default(FREE)
+  payfastToken     String?
+  currentPeriodEnd DateTime?
+  createdAt        DateTime           @default(now())
+  updatedAt        DateTime           @updatedAt
+
+  stokvel Stokvel @relation(fields: [stokvelId], references: [id], onDelete: Cascade)
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  stokvelId String?
+  actorId   String?
+  action    String
+  meta      Json?
+  createdAt DateTime @default(now())
+
+  stokvel Stokvel? @relation(fields: [stokvelId], references: [id], onDelete: Cascade)
+  actor   User?    @relation("AuditActor", fields: [actorId], references: [id], onDelete: SetNull)
+}
+
+enum NotificationChannel {
+  IN_APP
+  EMAIL
+  WHATSAPP
+}
+
+model Notification {
+  id        String              @id @default(cuid())
+  userId    String
+  type      String
+  channel   NotificationChannel @default(IN_APP)
+  title     String
+  body      String
+  readAt    DateTime?
+  createdAt DateTime            @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
